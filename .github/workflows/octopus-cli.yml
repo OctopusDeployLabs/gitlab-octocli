@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  
+
   get-octopus-cli-version:
     runs-on: windows-latest
-    outputs: 
+    outputs:
       VERSION: ${{ steps.choco.outputs.VERSION }}
       CONTINUE: ${{ steps.choco.outputs.CONTINUE }}
     steps:
@@ -29,21 +29,21 @@ jobs:
           else {
               $versionToCompare = "$($version.Major).$($version.Minor).$($version.Build)"
               Write-Host "Parsed version as $versionToCompare"
-              
+
               echo "VERSION=$versionToCompare" >> $env:GITHUB_OUTPUT
-          
+
               $response = try {
                 $repositoryTags = Invoke-RestMethod "https://registry.hub.docker.com/v2/repositories/octopuslabs/gitlab-octopus-cli/tags"
                 Write-Host "Retrieval successful!"
-              } catch [System.Net.WebException] { 
-                $_.Exception.Response 
+              } catch [System.Net.WebException] {
+                $_.Exception.Response
                 Write-Host "Retrieval failed!!"
               }
-              
+
               if ($null -eq $response)
               {
                 $matchingTag = $repositoryTags.results | Where-Object {$_.Name -eq $versionToCompare}
-                
+
                 if ($null -ne $matchingTag)
                 {
                   Write-Host "Docker container already has latest version."
@@ -64,9 +64,9 @@ jobs:
                 }
               }
           }
-          
+
         shell: powershell
-          
+
   # This workflow contains a single job called "build"
   build-linux:
     # define needs
@@ -89,11 +89,11 @@ jobs:
 
       # Build ubuntu images
       - name: Build the alpine docker image
-        env: 
+        env:
           VERSION_NUMBER: ${{ needs.get-octopus-cli-version.outputs.VERSION }}
         run: docker build ./octopus-cli/alpine --build-arg OCTOPUS_CLI_VERSION=${{ needs.get-octopus-cli-version.outputs.VERSION }} --tag octopuslabs/gitlab-octopus-cli:${{ needs.get-octopus-cli-version.outputs.VERSION }}-alpine --tag octopuslabs/gitlab-octopus-cli:latest-alpine
         if: ${{ needs.get-octopus-cli-version.outputs.CONTINUE == 'Yes' }}
-        
+
       - name: Push the alpine image
         env:
           VERSION_NUMBER: ${{ needs.get-octopus-cli-version.outputs.VERSION }}
@@ -114,18 +114,12 @@ jobs:
         run: docker login --username $USERNAME --password "$PASSWORD"
         if: ${{ needs.get-octopus-cli-version.outputs.CONTINUE == 'Yes' }}
 
-      - name: Build manifests
+      # buildx imagetools accepts manifest lists as sources (docker manifest create does not)
+      # and pushes the result directly, so no separate push step is needed.
+      - name: Create and push manifests
         env:
           VERSION_NUMBER: ${{ needs.get-octopus-cli-version.outputs.VERSION }}
         run: |
-          docker manifest create octopuslabs/gitlab-octopus-cli:latest octopuslabs/gitlab-octopus-cli:latest-alpine
-          docker manifest create octopuslabs/gitlab-octopus-cli:$VERSION_NUMBER octopuslabs/gitlab-octopus-cli:$VERSION_NUMBER-alpine
-        if: ${{ needs.get-octopus-cli-version.outputs.CONTINUE == 'Yes' }}
-
-      - name: Push manifests
-        env:
-          VERSION_NUMBER: ${{ needs.get-octopus-cli-version.outputs.VERSION }}
-        run: |
-          docker manifest push octopuslabs/gitlab-octopus-cli:latest
-          docker manifest push octopuslabs/gitlab-octopus-cli:$VERSION_NUMBER
+          docker buildx imagetools create -t octopuslabs/gitlab-octopus-cli:latest octopuslabs/gitlab-octopus-cli:latest-alpine
+          docker buildx imagetools create -t octopuslabs/gitlab-octopus-cli:$VERSION_NUMBER octopuslabs/gitlab-octopus-cli:$VERSION_NUMBER-alpine
         if: ${{ needs.get-octopus-cli-version.outputs.CONTINUE == 'Yes' }}
